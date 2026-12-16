@@ -23,7 +23,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Package and upload site
+    - name: Upload site with rclone
       shell: bash
       env:
         DAWDLE_API_KEY: ${{ inputs.api-key }}
@@ -54,17 +54,43 @@ runs:
           exit 1
         fi
 
-        archive="$(mktemp "${RUNNER_TEMP:-/tmp}/dawdle.XXXXXX")"
-        trap 'rm -f "$archive"' EXIT
+        cd -- "$DAWDLE_PATH"
+        unsupported_file="$(find . ! -type d ! -type f -print -quit)"
+        if [[ -n "$unsupported_file" ]]; then
+          echo "Only regular files and directories can be uploaded: $unsupported_file" >&2
+          exit 1
+        fi
 
-        echo "Preparing $DAWDLE_PATH for upload"
-        tar -czf "$archive" -C "$DAWDLE_PATH" .
+        if ! command -v rclone >/dev/null; then
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get update
+              sudo apt-get install -y rclone
+              ;;
+            macOS)
+              brew install rclone
+              ;;
+            *)
+              echo "Install rclone before running this action on $RUNNER_OS" >&2
+              exit 1
+              ;;
+          esac
+        fi
+
+        export RCLONE_CONFIG_DAWDLE_TYPE=webdav
+        export RCLONE_CONFIG_DAWDLE_URL="https://dawdle.space/api/webdav/${DAWDLE_SITE_ID}/"
+        export RCLONE_CONFIG_DAWDLE_USER="$DAWDLE_SITE_ID"
+        export RCLONE_CONFIG_DAWDLE_VENDOR=nextcloud
+        export RCLONE_CONFIG_DAWDLE_NEXTCLOUD_CHUNK_SIZE=0
+        obscured_key="$(printf '%s\n' "$DAWDLE_API_KEY" | rclone obscure -)"
+        echo "::add-mask::$obscured_key"
+        export RCLONE_CONFIG_DAWDLE_PASS="$obscured_key"
+        unset DAWDLE_API_KEY
+
+        operation=copy
+        if [[ "$DAWDLE_REPLACE" == "true" ]]; then
+          operation=sync
+        fi
 
         echo "Uploading to Dawdle site $DAWDLE_SITE_ID"
-        curl --fail-with-body --silent --show-error \
-          --request POST \
-          --url "https://dawdle.space/api/upload?siteId=${DAWDLE_SITE_ID}&replace=${DAWDLE_REPLACE}" \
-          --header "Authorization: Bearer ${DAWDLE_API_KEY}" \
-          --header "Content-Type: application/gzip" \
-          --data-binary "@${archive}"
-        printf '\nUpload complete\n'
+        rclone "$operation" --config /dev/null --checksum --create-empty-src-dirs . dawdle:

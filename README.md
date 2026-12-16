@@ -20,8 +20,9 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build site
         run: npm run build
@@ -45,6 +46,12 @@ jobs:
 | `replace` | No       | `true`  | Replace all site files. Set to `false` to merge files. |
 
 The action supports GitHub-hosted Linux and macOS runners.
+
+## Deployments
+
+Set `environment` on the workflow job to have GitHub record each run as a
+deployment. You can also configure the environment URL in the repository's
+environment settings to link deployments to the live site.
 
 ## API key security
 
